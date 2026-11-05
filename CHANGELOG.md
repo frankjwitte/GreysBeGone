@@ -3,6 +3,9 @@
 All notable changes to this project will be documented in this file.
 
 ---
+## [1.3.9] - 2026-11-05
+- Added WoW Forever support (interface 16001)
+
 ## [1.3.8] - 2026-10-14
 ### Fixed
 - Lua error on retail 12.x: `GetItemInfo` and `GetCoinTextureString` are no longer globals.
