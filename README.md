@@ -11,6 +11,7 @@
 - 🗑️ Auto-sells all grey items on vendor open
 - 🔧 Auto-repairs gear if the vendor allows it
 - 💬 Chat summary of gold gained from sales and gold spent on repairs
+- 📊 Running totals of gold earned and spent (`/gbg stats`), per session and per character
 - ⚙️ Optional toggle to disable auto-repair (`/gbg toggle`)
 - 🌍 Cross-faction compatible: Works for **Alliance** and **Horde** (*peace through garbage management*)
 
@@ -35,7 +36,11 @@ World of Warcraft\_classic_\Interface\Addons\GreysBeGone
 | `/gbg chatty`  | Toggle "No greys to sell" message |
 | `/gbg status`  | Check current addon settings     |
 | `/gbg sell`    | Sell greys now (vendor must be open) |
-| `/gbg stats`   | (Coming soon) Track gold totals  |
+| `/gbg stats`   | Open/close a stats window: greys sold, gold from greys, repair costs and net, for this session, this character and all characters |
+| `/gbg stats reset` | Reset this character's stats |
+| `/gbg minimap` | Show/hide the minimap button |
+
+The stats window can also be opened from the minimap button, or from Titan Panel and other LibDataBroker bars (ElvUI, ChocolateBar, Bazooka). In Titan Panel, add it from the right-click menu under the plugin list.
 
 ---
 

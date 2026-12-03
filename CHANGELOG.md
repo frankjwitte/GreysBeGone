@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 
 ---
+## [1.4.0] - 2026-11-28
+### Added
+- `/gbg stats` opens a small, movable stats window (Escape closes it): number of greys sold, gold from greys, gold spent on repairs, and the net result. Rows for this session (starts at login, survives `/reload`), this character's total, and a sum over all your characters. The window updates live while a vendor is open.
+- `/gbg stats reset` resets the current character's stats.
+- Minimap button (drag to move, `/gbg minimap` to hide) and a LibDataBroker feed for Titan Panel and other bars. Both show this session's net gold, have a stats tooltip, and open the stats window on click.
+- Addon icon in the AddOns list.
+
 ## [1.3.9] - 2026-11-05
 - Added WoW Forever support (interface 16001)
 
