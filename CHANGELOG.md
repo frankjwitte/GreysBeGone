@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 
 ---
+## [1.4.1] - 2026-12-09
+### Changed
+- Interface version upgrade retail (120107).
+- Greys are now sold before repairing, so their gold can pay for the repair. If you are still short, the repair happens as soon as you have enough gold while the vendor is open.
+- Greys are sold in small batches instead of all at once, so the server no longer drops sales when your bags are full of junk.
+
+### Fixed
+- Stats and the "Sold greys" message only count greys that actually left your bags, and no longer miss the value of items that were not cached yet.
+- The chat message now says how many greys were sold, and warns if some could not be sold.
+
 ## [1.4.0] - 2026-11-28
 ### Added
 - `/gbg stats` opens a small, movable stats window (Escape closes it): number of greys sold, gold from greys, gold spent on repairs, and the net result. Rows for this session (starts at login, survives `/reload`), this character's total, and a sum over all your characters. The window updates live while a vendor is open.

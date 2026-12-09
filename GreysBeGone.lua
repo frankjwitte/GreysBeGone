@@ -5,8 +5,6 @@ local addonName, ns = ...
 -- =====================
 -- SavedVariables & Defaults
 -- =====================
-GreysBeGoneDB = GreysBeGoneDB or nil
-
 local DEFAULTS = {
     autoRepair = true,      -- toggle with /gbg toggle
     verboseNoGreys = true, -- toggle with /gbg chatty
@@ -126,66 +124,193 @@ frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 -- UseContainerItem only sells while a vendor is open; elsewhere it would equip/use the item.
 local merchantOpen = false
 
-local function repairItemsIfEnabled()
-    if not GreysBeGoneDB or not GreysBeGoneDB.autoRepair then
-        return
-    end
+-- =====================
+-- Repair
+-- =====================
+-- Set when a repair failed for lack of gold: retried on PLAYER_MONEY while the vendor is open,
+-- because the gold from the greys just sold may still be on its way.
+local waitingForMoney = false
 
-    if not CanMerchantRepair() then
-        return
-    end
-
-    local cost, canRepair = GetRepairAllCost()
-    if not canRepair or not cost or cost <= 0 then
-        return
-    end
-
-    if GetMoney() >= cost then
-        RepairAllItems()
-        addStat("repaired", cost)
-        PrintOK("Repaired items for " .. coin(cost))
-    else
-        PrintErr("Not enough money to repair.")
-    end
+local function stopWaitingForMoney()
+    waitingForMoney = false
+    frame:UnregisterEvent("PLAYER_MONEY")
 end
 
+-- Returns false only when a repair is needed but there is not enough gold.
+local function tryRepair()
+    local cost, canRepair = GetRepairAllCost()
+    if not canRepair or not cost or cost <= 0 then
+        return true
+    end
+    if GetMoney() < cost then
+        return false
+    end
+
+    RepairAllItems()
+    addStat("repaired", cost)
+    PrintOK("Repaired items for " .. coin(cost))
+    return true
+end
+
+local function repairItemsIfEnabled()
+    if not merchantOpen or not GreysBeGoneDB or not GreysBeGoneDB.autoRepair then
+        return
+    end
+    if not CanMerchantRepair() or tryRepair() then
+        return
+    end
+
+    waitingForMoney = true
+    frame:RegisterEvent("PLAYER_MONEY")
+    C_Timer.After(1, function()
+        if waitingForMoney and merchantOpen then
+            local cost = GetRepairAllCost()
+            PrintErr("Not enough money to repair (" .. coin(cost) .. "). Will repair once you have it while this vendor is open.")
+        end
+    end)
+end
+
+-- =====================
+-- Selling
+-- =====================
 -- Retail 12.x removed the global GetItemInfo; Classic clients may lack C_Item.GetItemInfo.
 local GetItemInfoCompat = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 
-local function sellGreys()
-    local totalSell = 0
-    local soldAny = false
-    local itemsSold = 0
+-- Selling a whole bag of greys in one go can make the server drop some of the sales,
+-- so greys are sold in small batches and only counted once they have left the bags.
+local SELL_BATCH    = 10   -- items per batch
+local SELL_INTERVAL = 0.2  -- seconds between batches and between checks
+local VERIFY_TRIES  = 10   -- checks to wait for the server to confirm the last sales
 
+local selling = false
+
+local function sellPrice(itemID)
+    return (select(11, GetItemInfoCompat(itemID)))
+end
+
+local function findGreys()
+    local queue = {}
     for bag = 0, NUM_BAG_SLOTS do
-        local numSlots = C_Container.GetContainerNumSlots(bag)
-
-        for slot = 1, numSlots do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) do
             local info = C_Container.GetContainerItemInfo(bag, slot)
-
             -- Poor / grey quality is 0. Container info is available instantly, no item cache needed.
-            if info and info.quality == 0 and not info.hasNoValue and not info.isLocked then
-                local count = info.stackCount or 1
-                local sellPrice = select(11, GetItemInfoCompat(info.itemID or info.hyperlink))
-
-                C_Container.UseContainerItem(bag, slot)
-                soldAny = true
-                itemsSold = itemsSold + count
-                totalSell = totalSell + ((sellPrice or 0) * count)
+            if info and info.itemID and info.quality == 0 and not info.hasNoValue and not info.isLocked then
+                queue[#queue + 1] = { bag = bag, slot = slot, itemID = info.itemID, count = info.stackCount or 1 }
+                -- The sell price needs the item cache; ask for it now so it is there when counting.
+                if not sellPrice(info.itemID) and C_Item and C_Item.RequestLoadItemDataByID then
+                    C_Item.RequestLoadItemDataByID(info.itemID)
+                end
             end
         end
     end
+    return queue
+end
 
-    addStat("sold", totalSell)
-    addStat("items", itemsSold)
-
-    if totalSell > 0 then
-        PrintOK("Sold greys for " .. coin(totalSell))
-    elseif soldAny then
-        PrintOK("Sold greys.")
-    elseif GreysBeGoneDB and GreysBeGoneDB.verboseNoGreys then
-        PrintWarn("No greys to sell.")
+-- "sold" once the item has left its slot, "pending" while the server has not answered yet.
+local function slotState(e)
+    local info = C_Container.GetContainerItemInfo(e.bag, e.slot)
+    if not info or info.itemID ~= e.itemID then
+        return "sold"
     end
+    return info.isLocked and "pending" or "kept"
+end
+
+local function finishSelling(queue, onDone)
+    local tries = 0
+
+    local function check()
+        local gold, items, unsold, pending = 0, 0, 0, false
+        for _, e in ipairs(queue) do
+            if e.attempted then
+                local state = slotState(e)
+                if state == "sold" then
+                    items = items + e.count
+                    gold = gold + (sellPrice(e.itemID) or 0) * e.count
+                elseif state == "pending" then
+                    pending = true
+                    unsold = unsold + e.count
+                else
+                    unsold = unsold + e.count
+                end
+            end
+        end
+
+        if pending and tries < VERIFY_TRIES then
+            tries = tries + 1
+            C_Timer.After(SELL_INTERVAL, check)
+            return
+        end
+
+        selling = false
+        addStat("sold", gold)
+        addStat("items", items)
+
+        if items > 0 then
+            local what = items == 1 and "1 grey" or (items .. " greys")
+            if gold > 0 then
+                PrintOK("Sold " .. what .. " for " .. coin(gold))
+            else
+                PrintOK("Sold " .. what .. ".")
+            end
+        end
+        if unsold > 0 then
+            PrintWarn(unsold .. " grey(s) could not be sold. /gbg sell tries again.")
+        end
+
+        onDone()
+    end
+
+    check()
+end
+
+-- Sells all greys, then calls onDone. Returns false (and does nothing) if a sale is already running.
+local function sellGreys(onDone)
+    onDone = onDone or function() end
+    if selling then
+        return false
+    end
+
+    local queue = findGreys()
+    if #queue == 0 then
+        if GreysBeGoneDB and GreysBeGoneDB.verboseNoGreys then
+            PrintWarn("No greys to sell.")
+        end
+        onDone()
+        return true
+    end
+
+    selling = true
+    local nextIndex = 1
+
+    local function sellBatch()
+        -- Closing the vendor stops the sale; what was sold so far is still counted.
+        if not merchantOpen then
+            finishSelling(queue, onDone)
+            return
+        end
+
+        local last = math.min(nextIndex + SELL_BATCH - 1, #queue)
+        for i = nextIndex, last do
+            local e = queue[i]
+            -- Skip the slot if the bags were rearranged since the scan.
+            local info = C_Container.GetContainerItemInfo(e.bag, e.slot)
+            if info and info.itemID == e.itemID and not info.isLocked then
+                e.count = info.stackCount or e.count
+                e.attempted = true
+                C_Container.UseContainerItem(e.bag, e.slot)
+            end
+        end
+        nextIndex = last + 1
+
+        if nextIndex <= #queue then
+            C_Timer.After(SELL_INTERVAL, sellBatch)
+        else
+            C_Timer.After(SELL_INTERVAL, function() finishSelling(queue, onDone) end)
+        end
+    end
+
+    sellBatch()
+    return true
 end
 
 frame:SetScript("OnEvent", function(_, event, arg1)
@@ -215,13 +340,23 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     if event == "MERCHANT_SHOW" then
         merchantOpen = true
         ensureDefaults()
-        repairItemsIfEnabled()
-        sellGreys()
+        -- Sell first, so the gold from the greys can pay for the repair.
+        if not sellGreys(repairItemsIfEnabled) then
+            repairItemsIfEnabled()
+        end
+        return
+    end
+
+    if event == "PLAYER_MONEY" then
+        if waitingForMoney and merchantOpen and tryRepair() then
+            stopWaitingForMoney()
+        end
         return
     end
 
     if event == "MERCHANT_CLOSED" then
         merchantOpen = false
+        stopWaitingForMoney()
     end
 end)
 
@@ -420,7 +555,9 @@ SlashCmdList["GREYSBEGONE"] = function(msg)
             return
         end
 
-        sellGreys()
+        if not sellGreys() then
+            PrintWarn("Already selling.")
+        end
         return
     end
 
@@ -465,7 +602,7 @@ SlashCmdList["GREYSBEGONE"] = function(msg)
         local ar = GreysBeGoneDB.autoRepair and "|cff00ff00ENABLED|r" or "|cffff0000DISABLED|r"
         local ng = GreysBeGoneDB.verboseNoGreys and "|cff00ff00ENABLED|r" or "|cffff0000DISABLED|r"
 
-        PrintOK("Status → Auto-repair: " .. ar .. " | No-grey message: " .. ng)
+        PrintOK("Status - Auto-repair: " .. ar .. " | No-grey message: " .. ng)
         return
     end
 

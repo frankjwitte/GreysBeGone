@@ -1,8 +1,8 @@
-## Interface: 120105, 50504, 38000, 20506, 11509, 16001
+## Interface: 120107, 50504, 38000, 20506, 11509, 16001
 ## Title: Greys Be Gone
 ## Notes: Auto-sell greys and auto-repair. /gbg for options, /gbg stats for totals.
 ## Author: Macey
-## Version: 1.4.0
+## Version: 1.4.1
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
 ## SavedVariables: GreysBeGoneDB
 ## OptionalDeps: Titan
